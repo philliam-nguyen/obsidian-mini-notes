@@ -9,6 +9,9 @@ export const MAX_CARD_HEIGHT = 600;
 // picked up, and how far it may drift before that counts as a scroll.
 export const TOUCH_DRAG_HOLD_MS = 150;
 export const TOUCH_DRAG_MOVE_TOLERANCE_PX = 10;
+// A card released in place sooner than this counts as a tap (open the note);
+// held longer, it counts as a long-press (open the card menu).
+export const TOUCH_MENU_HOLD_MS = 450;
 // Auto-scroll while a held card is near the top/bottom edge of the view.
 export const TOUCH_DRAG_SCROLL_EDGE_PX = 60;
 export const TOUCH_DRAG_SCROLL_STEP_PX = 10;

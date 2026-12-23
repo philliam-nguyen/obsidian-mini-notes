@@ -5,7 +5,7 @@ import { VIEW_TYPE_VISUAL_DASHBOARD } from './utils/types';
 import { extractTags, stripYamlFrontmatter, getFrontmatterLineCount } from './utils/markdown';
 import { formatDate } from './utils/date';
 import { parseSearchOperators, getSearchSuggestions, applyStructuralFilters, applyContentFilters, isSimpleTextSearch, highlightSearchTerms, getCleanQuery, type SearchState } from './utils/search';
-import { FILE_FETCH_MULTIPLIER, DEBOUNCE_REFRESH_MS, MAX_PREVIEW_LENGTH, PASTEL_SWATCHES, TOUCH_DRAG_HOLD_MS, TOUCH_DRAG_MOVE_TOLERANCE_PX, TOUCH_DRAG_SCROLL_EDGE_PX, TOUCH_DRAG_SCROLL_STEP_PX } from './utils/constants';
+import { FILE_FETCH_MULTIPLIER, DEBOUNCE_REFRESH_MS, MAX_PREVIEW_LENGTH, PASTEL_SWATCHES, TOUCH_DRAG_HOLD_MS, TOUCH_DRAG_MOVE_TOLERANCE_PX, TOUCH_MENU_HOLD_MS, TOUCH_DRAG_SCROLL_EDGE_PX, TOUCH_DRAG_SCROLL_STEP_PX } from './utils/constants';
 
 // State of one finger's hold/drag on a card (mobile only).
 interface TouchDragState {
@@ -13,6 +13,7 @@ interface TouchDragState {
 	file: TFile;
 	startX: number;
 	startY: number;
+	startTime: number;
 	lastX: number;
 	lastY: number;
 	holdTimer: number | null;
@@ -1012,8 +1013,7 @@ export class VisualDashboardView extends ItemView {
 				if ((e.target as HTMLElement).closest('.card-color-dropdown')) return;
 				// A touch hold/drag just ended on this card: not a tap.
 				if (Date.now() < this.suppressCardClickUntil) return;
-				const leaf = this.app.workspace.getLeaf('tab');
-				void leaf.openFile(file);
+				this.openNoteInTab(file);
 			});
 
 			// Right-click (long-press on mobile): context menu
@@ -1045,6 +1045,11 @@ export class VisualDashboardView extends ItemView {
 		}
 
 		return card;
+	}
+
+	private openNoteInTab(file: TFile) {
+		const leaf = this.app.workspace.getLeaf('tab');
+		void leaf.openFile(file);
 	}
 
 	// Context menu for a card: quick edit or delete.
@@ -1265,6 +1270,7 @@ export class VisualDashboardView extends ItemView {
 				file,
 				startX: touch.clientX,
 				startY: touch.clientY,
+				startTime: Date.now(),
 				lastX: touch.clientX,
 				lastY: touch.clientY,
 				holdTimer: window.setTimeout(() => this.liftTouchDrag(), TOUCH_DRAG_HOLD_MS),
@@ -1433,8 +1439,17 @@ export class VisualDashboardView extends ItemView {
 		this.isDragging = false;
 
 		if (!state.moved) {
-			// Held and released in place: a long-press. Open the card menu.
-			if (released) this.buildCardMenu(state.file).showAtPosition({ x: state.lastX, y: state.lastY });
+			if (!released) return;
+			// Released in place. The pick-up delay is shorter than many taps, so a
+			// brief hold is still a tap; only a longer one is a long-press.
+			if (Date.now() - state.startTime < TOUCH_MENU_HOLD_MS) {
+				this.openNoteInTab(state.file);
+				return;
+			}
+			// Shown on the next tick so the release that triggers the menu
+			// can't also be the tap that dismisses it.
+			const position = { x: state.lastX, y: state.lastY };
+			window.setTimeout(() => this.buildCardMenu(state.file).showAtPosition(position), 0);
 			return;
 		}
 
