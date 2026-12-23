@@ -1,11 +1,28 @@
-import { ItemView, TFile, WorkspaceLeaf, setIcon, MarkdownRenderer, Menu } from 'obsidian';
+import { ItemView, TFile, WorkspaceLeaf, setIcon, MarkdownRenderer, Menu, Platform } from 'obsidian';
 import { NoteEditorOverlay } from './note-editor-overlay';
 import type VisualDashboardPlugin from './main';
 import { VIEW_TYPE_VISUAL_DASHBOARD } from './utils/types';
 import { extractTags, stripYamlFrontmatter, getFrontmatterLineCount } from './utils/markdown';
 import { formatDate } from './utils/date';
 import { parseSearchOperators, getSearchSuggestions, applyStructuralFilters, applyContentFilters, isSimpleTextSearch, highlightSearchTerms, getCleanQuery, type SearchState } from './utils/search';
-import { FILE_FETCH_MULTIPLIER, DEBOUNCE_REFRESH_MS, MAX_PREVIEW_LENGTH, PASTEL_SWATCHES } from './utils/constants';
+import { FILE_FETCH_MULTIPLIER, DEBOUNCE_REFRESH_MS, MAX_PREVIEW_LENGTH, PASTEL_SWATCHES, TOUCH_DRAG_HOLD_MS, TOUCH_DRAG_MOVE_TOLERANCE_PX, TOUCH_DRAG_SCROLL_EDGE_PX, TOUCH_DRAG_SCROLL_STEP_PX } from './utils/constants';
+
+// State of one finger's hold/drag on a card (mobile only).
+interface TouchDragState {
+	card: HTMLElement;
+	file: TFile;
+	startX: number;
+	startY: number;
+	lastX: number;
+	lastY: number;
+	holdTimer: number | null;
+	lifted: boolean;   // hold elapsed, card is picked up
+	moved: boolean;    // finger moved after pick-up (drag, not a long-press)
+	ghost: HTMLElement | null;
+	lastTarget: HTMLElement | null;
+	scroller: HTMLElement | null;
+	scrollFrame: number | null;
+}
 import { layoutMasonrySection } from './utils/masonry';
 
 export class VisualDashboardView extends ItemView {
@@ -24,6 +41,10 @@ export class VisualDashboardView extends ItemView {
 	private cardHeightCache = new WeakMap<HTMLElement, number>();
 	private resizeObserver: ResizeObserver | null = null;
 	private relayoutFrameId: number | null = null;
+
+	// Touch drag state (mobile)
+	private touchDrag: TouchDragState | null = null;
+	private suppressCardClickUntil = 0;
 
 	// Filter state
 	private filterPinned: 'all' | 'pinned' | 'unpinned' = 'all';
@@ -721,7 +742,11 @@ export class VisualDashboardView extends ItemView {
 		card.addClass('dashboard-card');
 		card.setAttribute('data-path', file.path);
 		card.setAttribute('data-index', index.toString());
-		card.setAttribute('draggable', 'true');
+		// Mobile uses the custom touch drag below: the native HTML5 drag has a
+		// long, OS-controlled pick-up delay there.
+		if (!Platform.isMobile) {
+			card.setAttribute('draggable', 'true');
+		}
 
 		// Add isolated View Transition Name to smoothly animate layout bumps
 		const safeCssIdent = 'card-' + file.path.replace(/[^a-zA-Z0-9_-]/g, '-');
@@ -985,6 +1010,8 @@ export class VisualDashboardView extends ItemView {
 				if ((e.target as HTMLElement).closest('.card-pin-btn')) return;
 				if ((e.target as HTMLElement).closest('.card-color-btn')) return;
 				if ((e.target as HTMLElement).closest('.card-color-dropdown')) return;
+				// A touch hold/drag just ended on this card: not a tap.
+				if (Date.now() < this.suppressCardClickUntil) return;
 				const leaf = this.app.workspace.getLeaf('tab');
 				void leaf.openFile(file);
 			});
@@ -996,21 +1023,15 @@ export class VisualDashboardView extends ItemView {
 				if ((e.target as HTMLElement).closest('.card-color-btn')) return;
 				if ((e.target as HTMLElement).closest('.card-color-dropdown')) return;
 				e.preventDefault();
-				const menu = new Menu();
-				menu.addItem(item => item
-					.setTitle('Quick edit')
-					.setIcon('pencil')
-					.onClick(() => {
-						const overlay = new NoteEditorOverlay(this.app, file, this.contentEl);
-						void overlay.open();
-					}));
-				menu.addItem(item => item
-					.setTitle('Delete')
-					.setIcon('trash')
-					.setWarning(true)
-					.onClick(() => void this.trashNoteWithUndo(file)));
-				menu.showAtMouseEvent(e);
+				// While a touch hold is in progress the touch drag owns the
+				// gesture and opens the menu itself on release.
+				if (this.touchDrag) return;
+				this.buildCardMenu(file).showAtMouseEvent(e);
 			});
+
+			if (Platform.isMobile) {
+				this.attachTouchDrag(card, file);
+			}
 
 			// Drag and drop handlers
 			card.addEventListener('dragstart', (e: DragEvent) => this.handleDragStart(e, card));
@@ -1024,6 +1045,24 @@ export class VisualDashboardView extends ItemView {
 		}
 
 		return card;
+	}
+
+	// Context menu for a card: quick edit or delete.
+	private buildCardMenu(file: TFile): Menu {
+		const menu = new Menu();
+		menu.addItem(item => item
+			.setTitle('Quick edit')
+			.setIcon('pencil')
+			.onClick(() => {
+				const overlay = new NoteEditorOverlay(this.app, file, this.contentEl);
+				void overlay.open();
+			}));
+		menu.addItem(item => item
+			.setTitle('Delete')
+			.setIcon('trash')
+			.setWarning(true)
+			.onClick(() => void this.trashNoteWithUndo(file)));
+		return menu;
 	}
 
 	// Move a note to the trash, keeping its content so Ctrl/Cmd+Z can restore it.
@@ -1185,18 +1224,250 @@ export class VisualDashboardView extends ItemView {
 		// Order saving is handled in dragEnd (which always fires after drop).
 		// Here we only handle the special case of dragging across pin
 		// boundaries, which requires a full re-render.
-		const draggedPath = this.draggedCard.getAttribute('data-path');
+		if (this.crossedPinBoundary(this.draggedCard, targetCard)) {
+			// persistCurrentOrder will be called by dragEnd, but we
+			// need the re-render to happen after the save completes.
+			await this.persistCurrentOrder();
+			await this.renderCards();
+		}
+	}
+
+	// True when one card is pinned and the other is not.
+	private crossedPinBoundary(draggedCard: HTMLElement, targetCard: HTMLElement): boolean {
+		const draggedPath = draggedCard.getAttribute('data-path');
 		const targetPath = targetCard.getAttribute('data-path');
-		if (draggedPath && targetPath) {
-			const draggedWasPinned = this.plugin.isPinned(draggedPath);
-			const targetIsPinned = this.plugin.isPinned(targetPath);
-			if (draggedWasPinned !== targetIsPinned) {
-				// persistCurrentOrder will be called by dragEnd, but we
-				// need the re-render to happen after the save completes.
-				await this.persistCurrentOrder();
-				await this.renderCards();
+		if (!draggedPath || !targetPath) return false;
+		return this.plugin.isPinned(draggedPath) !== this.plugin.isPinned(targetPath);
+	}
+
+	// ---- Touch drag (mobile) ------------------------------------------------
+	// The native HTML5 drag has a long, OS-controlled pick-up delay on phones,
+	// so mobile gets its own gesture:
+	//   hold TOUCH_DRAG_HOLD_MS  -> the card lifts
+	//   then move                -> drag to reorder
+	//   then release, no move    -> open the card menu
+	//   move before the hold ends-> ordinary scroll, nothing is picked up
+
+	private attachTouchDrag(card: HTMLElement, file: TFile) {
+		card.addEventListener('touchstart', (e: TouchEvent) => {
+			const touch = e.touches[0];
+			if (e.touches.length !== 1 || !touch) {
+				// A second finger landed: abandon any hold/drag.
+				this.cancelTouchDrag();
+				return;
+			}
+			// Leave buttons, checkboxes and links to their own handlers.
+			if ((e.target as HTMLElement).closest('.card-pin-btn, .card-color-btn, .card-color-dropdown, input, a')) return;
+
+			this.cancelTouchDrag();
+			this.touchDrag = {
+				card,
+				file,
+				startX: touch.clientX,
+				startY: touch.clientY,
+				lastX: touch.clientX,
+				lastY: touch.clientY,
+				holdTimer: window.setTimeout(() => this.liftTouchDrag(), TOUCH_DRAG_HOLD_MS),
+				lifted: false,
+				moved: false,
+				ghost: null,
+				lastTarget: null,
+				scroller: null,
+				scrollFrame: null,
+			};
+		}, { passive: true });
+
+		card.addEventListener('touchmove', (e: TouchEvent) => {
+			const state = this.touchDrag;
+			const touch = e.touches[0];
+			if (!state || state.card !== card || !touch) return;
+
+			state.lastX = touch.clientX;
+			state.lastY = touch.clientY;
+			const distance = Math.hypot(touch.clientX - state.startX, touch.clientY - state.startY);
+
+			if (!state.lifted) {
+				// Moved before the hold elapsed: this is a scroll, not a pick-up.
+				if (distance > TOUCH_DRAG_MOVE_TOLERANCE_PX) this.cancelTouchDrag();
+				return;
+			}
+
+			if (e.cancelable) e.preventDefault(); // don't scroll the page while holding a card
+			if (distance > TOUCH_DRAG_MOVE_TOLERANCE_PX) state.moved = true;
+			this.updateTouchDrag();
+		}, { passive: false });
+
+		const onTouchEnd = (e: TouchEvent) => {
+			const state = this.touchDrag;
+			if (!state || state.card !== card) return;
+
+			if (!state.lifted) {
+				// Released before the hold elapsed: a normal tap, let the click through.
+				this.cancelTouchDrag();
+				return;
+			}
+
+			// Stop the browser turning this release into a click that opens the note.
+			if (e.cancelable) e.preventDefault();
+			this.suppressCardClickUntil = Date.now() + 500;
+			void this.endTouchDrag(e.type === 'touchend');
+		};
+		card.addEventListener('touchend', onTouchEnd, { passive: false });
+		card.addEventListener('touchcancel', onTouchEnd, { passive: false });
+	}
+
+	// The hold elapsed: pick the card up.
+	private liftTouchDrag() {
+		const state = this.touchDrag;
+		if (!state) return;
+		const card = state.card;
+
+		state.holdTimer = null;
+		state.lifted = true;
+		this.isDragging = true;
+		this.draggedCard = card;
+		this.dragOverTargetCard = null;
+		this.pendingDragTargetCard = null;
+		this.pendingDragClientY = null;
+
+		// A copy of the card that follows the finger. It lives on <body> so it
+		// isn't clipped or re-anchored by the view's layout containment.
+		const rect = card.getBoundingClientRect();
+		const ghost = card.cloneNode(true) as HTMLElement;
+		ghost.classList.add('touch-drag-ghost');
+		ghost.style.removeProperty('view-transition-name');
+		ghost.style.left = `${rect.left}px`;
+		ghost.style.top = `${rect.top}px`;
+		ghost.style.width = `${rect.width}px`;
+		ghost.style.height = `${rect.height}px`;
+		// Colours may come from CSS variables scoped to the view: pin them.
+		const computed = window.getComputedStyle(card);
+		ghost.style.backgroundColor = computed.backgroundColor;
+		ghost.style.color = computed.color;
+		activeDocument.body.appendChild(ghost);
+		state.ghost = ghost;
+
+		card.classList.add('dragging');
+
+		// Freeze native scrolling for the rest of the gesture. Programmatic
+		// scrolling (auto-scroll below) still works on a hidden-overflow box.
+		state.scroller = this.findScrollParent(card);
+		state.scroller?.classList.add('mini-notes-scroll-locked');
+
+		this.updateTouchDrag();
+		state.scrollFrame = window.requestAnimationFrame(() => this.touchDragAutoScroll());
+	}
+
+	// Move the ghost to the finger and reorder against the card under it.
+	private updateTouchDrag() {
+		const state = this.touchDrag;
+		if (!state || !state.lifted) return;
+
+		if (state.ghost) {
+			const dx = state.lastX - state.startX;
+			const dy = state.lastY - state.startY;
+			state.ghost.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(1.03)`;
+		}
+
+		// The ghost ignores pointer events, so this finds the real card below.
+		const under = activeDocument.elementFromPoint(state.lastX, state.lastY);
+		const target = under?.closest<HTMLElement>('.dashboard-card') ?? null;
+		if (!target || target === state.card || !this.miniNotesGrid.contains(target)) return;
+
+		state.lastTarget = target;
+		this.pendingDragTargetCard = target;
+		this.pendingDragClientY = state.lastY;
+		if (this.dragFrameId === null) {
+			this.dragFrameId = window.requestAnimationFrame(() => {
+				this.dragFrameId = null;
+				this.applyPendingDragReorder();
+			});
+		}
+	}
+
+	// While a card is held near the top/bottom edge, scroll the view.
+	private touchDragAutoScroll() {
+		const state = this.touchDrag;
+		if (!state || !state.lifted) return;
+
+		const scroller = state.scroller;
+		if (scroller) {
+			const rect = scroller.getBoundingClientRect();
+			let step = 0;
+			if (state.lastY < rect.top + TOUCH_DRAG_SCROLL_EDGE_PX) step = -TOUCH_DRAG_SCROLL_STEP_PX;
+			else if (state.lastY > rect.bottom - TOUCH_DRAG_SCROLL_EDGE_PX) step = TOUCH_DRAG_SCROLL_STEP_PX;
+			if (step !== 0) {
+				const before = scroller.scrollTop;
+				scroller.scrollTop = before + step;
+				if (scroller.scrollTop !== before) {
+					state.moved = true;
+					this.updateTouchDrag();
+				}
 			}
 		}
+		state.scrollFrame = window.requestAnimationFrame(() => this.touchDragAutoScroll());
+	}
+
+	// Finger released (or the gesture was cancelled) after the card was lifted.
+	private async endTouchDrag(released: boolean) {
+		const state = this.touchDrag;
+		if (!state) return;
+		this.touchDrag = null;
+
+		if (state.holdTimer !== null) window.clearTimeout(state.holdTimer);
+		if (state.scrollFrame !== null) window.cancelAnimationFrame(state.scrollFrame);
+		state.ghost?.remove();
+		state.scroller?.classList.remove('mini-notes-scroll-locked');
+		state.card.classList.remove('dragging');
+
+		// Apply any reorder still waiting for its animation frame.
+		if (this.dragFrameId !== null) {
+			window.cancelAnimationFrame(this.dragFrameId);
+			this.dragFrameId = null;
+			this.applyPendingDragReorder();
+		}
+		this.pendingDragTargetCard = null;
+		this.pendingDragClientY = null;
+		this.setDragOverTarget(null);
+		this.draggedCard = null;
+		this.isDragging = false;
+
+		if (!state.moved) {
+			// Held and released in place: a long-press. Open the card menu.
+			if (released) this.buildCardMenu(state.file).showAtPosition({ x: state.lastX, y: state.lastY });
+			return;
+		}
+
+		// The DOM is already in the new order: save it.
+		await this.persistCurrentOrder();
+		if (state.lastTarget && this.crossedPinBoundary(state.card, state.lastTarget)) {
+			await this.renderCards();
+		}
+	}
+
+	// Abandon a hold or drag without treating it as a release.
+	private cancelTouchDrag() {
+		const state = this.touchDrag;
+		if (!state) return;
+		if (state.lifted) {
+			void this.endTouchDrag(false);
+			return;
+		}
+		if (state.holdTimer !== null) window.clearTimeout(state.holdTimer);
+		this.touchDrag = null;
+	}
+
+	// Nearest ancestor that scrolls vertically.
+	private findScrollParent(el: HTMLElement): HTMLElement | null {
+		let node = el.parentElement;
+		while (node) {
+			const overflowY = window.getComputedStyle(node).overflowY;
+			if ((overflowY === 'auto' || overflowY === 'scroll') && node.scrollHeight > node.clientHeight) {
+				return node;
+			}
+			node = node.parentElement;
+		}
+		return null;
 	}
 
 	/**
@@ -1284,6 +1555,8 @@ export class VisualDashboardView extends ItemView {
 	}
 
 	async onClose() {
+		// Drop any in-progress touch drag (its ghost lives on <body>).
+		this.cancelTouchDrag();
 
 		// Event cleanup handled automatically by registerEvent
 		this.resizeObserver?.disconnect();

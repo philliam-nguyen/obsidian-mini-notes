@@ -5,6 +5,14 @@ export const MAX_PREVIEW_LENGTH = 800;
 
 export const MAX_CARD_HEIGHT = 600;
 
+// Touch drag (mobile): how long a finger must rest on a card before it is
+// picked up, and how far it may drift before that counts as a scroll.
+export const TOUCH_DRAG_HOLD_MS = 250;
+export const TOUCH_DRAG_MOVE_TOLERANCE_PX = 10;
+// Auto-scroll while a held card is near the top/bottom edge of the view.
+export const TOUCH_DRAG_SCROLL_EDGE_PX = 60;
+export const TOUCH_DRAG_SCROLL_STEP_PX = 10;
+
 export const CARD_SIZE = {
 	XL: 800,
 	LARGE: 500,

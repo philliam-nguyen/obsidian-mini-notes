@@ -498,6 +498,32 @@
     transform: scale(0.99);
 }
 
+/* Touch drag (mobile): the copy of the card that follows the finger.
+   Position and size are set inline when the card is picked up. */
+.dashboard-card.touch-drag-ghost {
+    position: fixed;
+    z-index: 9999;
+    margin: 0;
+    pointer-events: none;
+    opacity: 0.92;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+    transition: none;
+}
+
+/* Native scrolling is frozen while a card is held; the plugin scrolls
+   the view itself when the card nears an edge. */
+.mini-notes-scroll-locked {
+    overflow-y: hidden !important;
+}
+
+/* Holding a card on mobile should pick it up, not select its text or
+   open the system callout. */
+.is-mobile .dashboard-card {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
 .dashboard-card.drag-over {
     border-color: var(--masonry-theme-color, var(--interactive-accent));
     border-width: 1px;
