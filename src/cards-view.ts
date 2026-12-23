@@ -1,4 +1,4 @@
-import { ItemView, TFile, WorkspaceLeaf, setIcon, MarkdownRenderer } from 'obsidian';
+import { ItemView, TFile, WorkspaceLeaf, setIcon, MarkdownRenderer, Menu } from 'obsidian';
 import { NoteEditorOverlay } from './note-editor-overlay';
 import type VisualDashboardPlugin from './main';
 import { VIEW_TYPE_VISUAL_DASHBOARD } from './utils/types';
@@ -975,19 +975,7 @@ export class VisualDashboardView extends ItemView {
 			card.addEventListener('auxclick', (e: MouseEvent) => {
 				if (e.button === 1) { // Middle click button
 					e.preventDefault();
-					void (async () => {
-						try {
-							// Save to undo stack before trashing
-							const contentToSave = await this.app.vault.read(file);
-							this.deletedNotesStack.push({ path: file.path, content: contentToSave });
-						} catch (err) {
-							console.error('Could not save note content for undo', err);
-						}
-
-						await this.app.fileManager.trashFile(file);
-						// Trigger immediate layout refresh instead of waiting 1 second for the vault event debouncer
-						void this.renderCards();
-					})();
+					void this.trashNoteWithUndo(file);
 				}
 			});
 
@@ -1001,15 +989,27 @@ export class VisualDashboardView extends ItemView {
 				void leaf.openFile(file);
 			});
 
-			// Right-click: open inline overlay editor
+			// Right-click (long-press on mobile): context menu
 			card.addEventListener('contextmenu', (e: MouseEvent) => {
 				// Don't intercept right-clicks on action buttons
 				if ((e.target as HTMLElement).closest('.card-pin-btn')) return;
 				if ((e.target as HTMLElement).closest('.card-color-btn')) return;
 				if ((e.target as HTMLElement).closest('.card-color-dropdown')) return;
 				e.preventDefault();
-				const overlay = new NoteEditorOverlay(this.app, file, this.contentEl);
-				void overlay.open();
+				const menu = new Menu();
+				menu.addItem(item => item
+					.setTitle('Quick edit')
+					.setIcon('pencil')
+					.onClick(() => {
+						const overlay = new NoteEditorOverlay(this.app, file, this.contentEl);
+						void overlay.open();
+					}));
+				menu.addItem(item => item
+					.setTitle('Delete')
+					.setIcon('trash')
+					.setWarning(true)
+					.onClick(() => void this.trashNoteWithUndo(file)));
+				menu.showAtMouseEvent(e);
 			});
 
 			// Drag and drop handlers
@@ -1024,6 +1024,21 @@ export class VisualDashboardView extends ItemView {
 		}
 
 		return card;
+	}
+
+	// Move a note to the trash, keeping its content so Ctrl/Cmd+Z can restore it.
+	private async trashNoteWithUndo(file: TFile): Promise<void> {
+		try {
+			// Save to undo stack before trashing
+			const contentToSave = await this.app.vault.read(file);
+			this.deletedNotesStack.push({ path: file.path, content: contentToSave });
+		} catch (err) {
+			console.error('Could not save note content for undo', err);
+		}
+
+		await this.app.fileManager.trashFile(file);
+		// Trigger immediate layout refresh instead of waiting 1 second for the vault event debouncer
+		void this.renderCards();
 	}
 
 	// Queue a checkbox toggle so it runs only after any previous toggle for the
