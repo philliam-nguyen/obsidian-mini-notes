@@ -29,7 +29,7 @@ export default class VisualDashboardPlugin extends Plugin {
 			id: 'open-visual-dashboard',
 			name: 'Open view',
 			// A built-in icon: shown where commands are pinned, e.g. the mobile navigation bar.
-			icon: 'sticky-note',
+			icon: 'scroll-text',
 			callback: async () => {
 				await this.activateView();
 			}
@@ -39,7 +39,7 @@ export default class VisualDashboardPlugin extends Plugin {
 		this.addCommand({
 			id: 'create-mini-note',
 			name: 'Create new mini note',
-			icon: 'file-plus',
+			icon: 'square-pen',
 			callback: async () => {
 				await this.createMiniNote();
 			}
