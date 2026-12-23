@@ -516,6 +516,13 @@
     overflow-y: hidden !important;
 }
 
+/* There is no hover on touch screens, and taps open the note directly,
+   so the pin and colour buttons are always shown on mobile. */
+.is-mobile .card-pin-btn:not(.pinned),
+.is-mobile .card-color-btn {
+    opacity: 0.6;
+}
+
 /* Holding a card on mobile should pick it up, not select its text or
    open the system callout. */
 .is-mobile .dashboard-card {

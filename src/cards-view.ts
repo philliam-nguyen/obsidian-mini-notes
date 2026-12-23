@@ -1308,8 +1308,16 @@ export class VisualDashboardView extends ItemView {
 			if (!state || state.card !== card) return;
 
 			if (!state.lifted) {
-				// Released before the hold elapsed: a normal tap, let the click through.
+				// Released before the hold elapsed: a tap. Open the note here rather
+				// than waiting for the browser's click: iOS treats the first tap on
+				// an element with hover styles as a hover and sends no click.
 				this.cancelTouchDrag();
+				if (e.type === 'touchend') {
+					if (e.cancelable) e.preventDefault();
+					this.suppressCardClickUntil = Date.now() + 500;
+					this.closeAllColorDropdowns();
+					this.openNoteInTab(file);
+				}
 				return;
 			}
 
