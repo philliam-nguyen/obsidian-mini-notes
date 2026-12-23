@@ -178,19 +178,18 @@ export default class VisualDashboardPlugin extends Plugin {
 				}
 			}
 			
-			// Generate filename with date only
-			const now = new Date();
-			const date = now.toLocaleDateString('en-CA'); // YYYY-MM-DD format
+			// Name it the way Obsidian names a new note: Untitled, Untitled 1, ...
+			const baseName = 'Untitled';
 			
 			// Find available filename
-			let fileName = `${date}.md`;
+			let fileName = `${baseName}.md`;
 			let filePath = folderPath === '/' 
 				? normalizePath(fileName)
 				: normalizePath(`${folderPath}/${fileName}`);
 			let counter = 1;
 			
 			while (this.app.vault.getAbstractFileByPath(filePath)) {
-				fileName = `${date} (${counter}).md`;
+				fileName = `${baseName} ${counter}.md`;
 				filePath = folderPath === '/' 
 					? normalizePath(fileName)
 					: normalizePath(`${folderPath}/${fileName}`);
@@ -203,7 +202,9 @@ export default class VisualDashboardPlugin extends Plugin {
 			
 			// Open the file in the current tab, so back returns to where you were
 			const leaf = this.app.workspace.getLeaf(false);
-			await leaf.openFile(file);
+			// rename: 'all' selects the title for renaming, as Obsidian's own
+			// new-note command does.
+			await leaf.openFile(file, { active: true, eState: { rename: 'all' } });
 		} catch (error) {
 			console.error('Error creating mini note:', error);
 			new Notice('Failed to create mini note');
