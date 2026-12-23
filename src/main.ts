@@ -204,8 +204,6 @@ export default class VisualDashboardPlugin extends Plugin {
 			// Open the file in a new leaf
 			const leaf = this.app.workspace.getLeaf('tab');
 			await leaf.openFile(file);
-			
-			new Notice('New mini note created');
 		} catch (error) {
 			console.error('Error creating mini note:', error);
 			new Notice('Failed to create mini note');
