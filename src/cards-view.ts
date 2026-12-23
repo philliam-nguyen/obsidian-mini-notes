@@ -833,11 +833,7 @@ export class VisualDashboardView extends ItemView {
 			pinBtn.setAttribute('aria-label', isPinned ? 'Unpin note' : 'Pin note');
 			pinBtn.addEventListener('click', (e: MouseEvent) => {
 				e.stopPropagation();
-				void this.plugin.togglePin(file.path).then((nowPinned) => {
-					pinBtn.classList.toggle('pinned', nowPinned);
-					card.classList.toggle('card-pinned', nowPinned);
-					this.repositionCardAfterPinToggle(file, card);
-				});
+				void this.togglePinForCard(file, card);
 			});
 
 			// Color button (shows on hover) next to pin
@@ -868,21 +864,9 @@ export class VisualDashboardView extends ItemView {
 				colorCircle.addEventListener('click', (e: MouseEvent) => {
 					e.stopPropagation();
 
-					void (async () => {
-						if (index === pastelColors.length - 1) {
-							// Remove color
-							card.style.removeProperty('background-color');
-							delete this.plugin.data.noteColors[file.path];
-						} else {
-							// Apply color using CSS variable
-							card.style.backgroundColor = color;
-							// Store the CSS variable name so it adapts to theme changes
-							this.plugin.data.noteColors[file.path] = color;
-						}
-
-						await this.plugin.savePluginData();
-						this.closeAllColorDropdowns();
-					})();
+					// Last swatch removes the color
+					const newColor = index === pastelColors.length - 1 ? null : color;
+					void this.setCardColor(file, card, newColor).then(() => this.closeAllColorDropdowns());
 				});
 			});
 
@@ -1026,7 +1010,7 @@ export class VisualDashboardView extends ItemView {
 				// While a touch hold is in progress the touch drag owns the
 				// gesture and opens the menu itself on release.
 				if (this.touchDrag) return;
-				this.buildCardMenu(file).showAtMouseEvent(e);
+				this.buildCardMenu(file, card).showAtMouseEvent(e);
 			});
 
 			if (Platform.isMobile) {
@@ -1052,8 +1036,31 @@ export class VisualDashboardView extends ItemView {
 		void leaf.openFile(file);
 	}
 
-	// Context menu for a card: quick edit or delete.
-	private buildCardMenu(file: TFile): Menu {
+	// Pin or unpin a note and update its card in place.
+	private async togglePinForCard(file: TFile, card: HTMLElement): Promise<void> {
+		const nowPinned = await this.plugin.togglePin(file.path);
+		const pinBtn = card.querySelector('.card-pin-btn');
+		pinBtn?.classList.toggle('pinned', nowPinned);
+		pinBtn?.setAttribute('aria-label', nowPinned ? 'Unpin note' : 'Pin note');
+		card.classList.toggle('card-pinned', nowPinned);
+		this.repositionCardAfterPinToggle(file, card);
+	}
+
+	// Set a note's color (a CSS variable, so it adapts to theme changes),
+	// or remove it with null.
+	private async setCardColor(file: TFile, card: HTMLElement, color: string | null): Promise<void> {
+		if (color === null) {
+			card.style.removeProperty('background-color');
+			delete this.plugin.data.noteColors[file.path];
+		} else {
+			card.style.backgroundColor = color;
+			this.plugin.data.noteColors[file.path] = color;
+		}
+		await this.plugin.savePluginData();
+	}
+
+	// Context menu for a card: quick edit, pin, color, delete.
+	private buildCardMenu(file: TFile, card: HTMLElement): Menu {
 		const menu = new Menu();
 		menu.addItem(item => item
 			.setTitle('Quick edit')
@@ -1062,6 +1069,29 @@ export class VisualDashboardView extends ItemView {
 				const overlay = new NoteEditorOverlay(this.app, file, this.contentEl);
 				void overlay.open();
 			}));
+		const isPinned = this.plugin.isPinned(file.path);
+		menu.addItem(item => item
+			.setTitle(isPinned ? 'Unpin' : 'Pin')
+			.setIcon(isPinned ? 'pin-off' : 'pin')
+			.onClick(() => void this.togglePinForCard(file, card)));
+
+		menu.addSeparator();
+		const currentColor = this.plugin.data.noteColors[file.path] ?? null;
+		for (const swatch of PASTEL_SWATCHES) {
+			menu.addItem(item => item
+				.setTitle(swatch.name)
+				.setIcon('palette')
+				.setChecked(currentColor === swatch.value)
+				.onClick(() => void this.setCardColor(file, card, swatch.value)));
+		}
+		if (currentColor !== null) {
+			menu.addItem(item => item
+				.setTitle('Remove color')
+				.setIcon('eraser')
+				.onClick(() => void this.setCardColor(file, card, null)));
+		}
+
+		menu.addSeparator();
 		menu.addItem(item => item
 			.setTitle('Delete')
 			.setIcon('trash')
@@ -1457,7 +1487,7 @@ export class VisualDashboardView extends ItemView {
 			// Shown on the next tick so the release that triggers the menu
 			// can't also be the tap that dismisses it.
 			const position = { x: state.lastX, y: state.lastY };
-			window.setTimeout(() => this.buildCardMenu(state.file).showAtPosition(position), 0);
+			window.setTimeout(() => this.buildCardMenu(state.file, state.card).showAtPosition(position), 0);
 			return;
 		}
 

@@ -516,11 +516,17 @@
     overflow-y: hidden !important;
 }
 
-/* There is no hover on touch screens, and taps open the note directly,
-   so the pin and colour buttons are always shown on mobile. */
+/* There is no hover on touch screens, so on mobile pin and color live in
+   the long-press menu instead. A pinned card keeps its pin as a marker,
+   but it is not tappable. */
 .is-mobile .card-pin-btn:not(.pinned),
-.is-mobile .card-color-btn {
-    opacity: 0.6;
+.is-mobile .card-color-btn,
+.is-mobile .card-color-dropdown {
+    display: none;
+}
+
+.is-mobile .card-pin-btn.pinned {
+    pointer-events: none;
 }
 
 /* Holding a card on mobile should pick it up, not select its text or
