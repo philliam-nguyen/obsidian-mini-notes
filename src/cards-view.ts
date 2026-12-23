@@ -1,4 +1,4 @@
-import { ItemView, TFile, WorkspaceLeaf, setIcon, MarkdownRenderer, Menu, Platform } from 'obsidian';
+import { ItemView, TFile, WorkspaceLeaf, setIcon, MarkdownRenderer, Menu, Platform, Keymap, type PaneType } from 'obsidian';
 import { NoteEditorOverlay } from './note-editor-overlay';
 import type VisualDashboardPlugin from './main';
 import { VIEW_TYPE_VISUAL_DASHBOARD } from './utils/types';
@@ -27,6 +27,9 @@ interface TouchDragState {
 import { layoutMasonrySection } from './utils/masonry';
 
 export class VisualDashboardView extends ItemView {
+	// A navigable view: notes opened from here replace it in the same tab,
+	// and the tab's back/forward history includes it.
+	navigation = true;
 	private miniNotesGrid!: HTMLElement;
 	private plugin: VisualDashboardPlugin;
 	private draggedCard: HTMLElement | null = null;
@@ -997,7 +1000,8 @@ export class VisualDashboardView extends ItemView {
 				if ((e.target as HTMLElement).closest('.card-color-dropdown')) return;
 				// A touch hold/drag just ended on this card: not a tap.
 				if (Date.now() < this.suppressCardClickUntil) return;
-				this.openNoteInTab(file);
+				// Plain click: same tab. Ctrl/Cmd-click: new tab.
+				this.openNote(file, Keymap.isModEvent(e));
 			});
 
 			// Right-click (long-press on mobile): context menu
@@ -1031,8 +1035,10 @@ export class VisualDashboardView extends ItemView {
 		return card;
 	}
 
-	private openNoteInTab(file: TFile) {
-		const leaf = this.app.workspace.getLeaf('tab');
+	// Open a note in the current tab (so back returns here), or in a new
+	// tab/split when asked.
+	private openNote(file: TFile, newLeaf: PaneType | boolean = false) {
+		const leaf = this.app.workspace.getLeaf(newLeaf);
 		void leaf.openFile(file);
 	}
 
@@ -1346,7 +1352,7 @@ export class VisualDashboardView extends ItemView {
 					if (e.cancelable) e.preventDefault();
 					this.suppressCardClickUntil = Date.now() + 500;
 					this.closeAllColorDropdowns();
-					this.openNoteInTab(file);
+					this.openNote(file);
 				}
 				return;
 			}
@@ -1481,7 +1487,7 @@ export class VisualDashboardView extends ItemView {
 			// Released in place. The pick-up delay is shorter than many taps, so a
 			// brief hold is still a tap; only a longer one is a long-press.
 			if (Date.now() - state.startTime < TOUCH_MENU_HOLD_MS) {
-				this.openNoteInTab(state.file);
+				this.openNote(state.file);
 				return;
 			}
 			// Shown on the next tick so the release that triggers the menu

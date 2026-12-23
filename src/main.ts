@@ -1,4 +1,4 @@
-import { Plugin, WorkspaceLeaf, addIcon, Notice, normalizePath } from 'obsidian';
+import { Plugin, addIcon, Notice, normalizePath } from 'obsidian';
 import { DashboardData, DEFAULT_DATA, VIEW_TYPE_VISUAL_DASHBOARD, DASHBOARD_ICON } from './utils/types';
 import { VisualDashboardView } from './cards-view';
 import { MiniNotesSettingTab } from './settings';
@@ -201,8 +201,8 @@ export default class VisualDashboardPlugin extends Plugin {
 			const content = '';
 			const file = await this.app.vault.create(filePath, content);
 			
-			// Open the file in a new leaf
-			const leaf = this.app.workspace.getLeaf('tab');
+			// Open the file in the current tab, so back returns to where you were
+			const leaf = this.app.workspace.getLeaf(false);
 			await leaf.openFile(file);
 		} catch (error) {
 			console.error('Error creating mini note:', error);
@@ -214,24 +214,16 @@ export default class VisualDashboardPlugin extends Plugin {
 		try {
 			const { workspace } = this.app;
 
-			let leaf: WorkspaceLeaf | null = null;
-			const leaves = workspace.getLeavesOfType(VIEW_TYPE_VISUAL_DASHBOARD);
-
-			if (leaves.length > 0) {
-				leaf = leaves[0]!;
-			} else {
-				leaf = workspace.getLeaf('tab');
-				if (leaf) {
-					await leaf.setViewState({
-						type: VIEW_TYPE_VISUAL_DASHBOARD,
-						active: true,
-					});
-				}
+			// Open in the current tab rather than a separate one, so the tab's
+			// back/forward history leads to and from the view.
+			const leaf = workspace.getLeaf(false);
+			if (leaf.view.getViewType() !== VIEW_TYPE_VISUAL_DASHBOARD) {
+				await leaf.setViewState({
+					type: VIEW_TYPE_VISUAL_DASHBOARD,
+					active: true,
+				});
 			}
-
-			if (leaf) {
-				await workspace.revealLeaf(leaf);
-			}
+			await workspace.revealLeaf(leaf);
 		} catch (error) {
 			console.error('Error activating view:', error);
 		}
