@@ -1068,6 +1068,10 @@ export class VisualDashboardView extends ItemView {
 	// Context menu for a card: quick edit, pin, color, delete.
 	private buildCardMenu(file: TFile, card: HTMLElement): Menu {
 		const menu = new Menu();
+		// iOS native menus reverse their item order when they open upward
+		// (card near the bottom of the screen). Ask for Obsidian's own menu on
+		// mobile so the order stays fixed, with Delete last.
+		if (Platform.isMobile) menu.setUseNativeMenu(false);
 		menu.addItem(item => item
 			.setTitle('Quick edit')
 			.setIcon('pencil')
